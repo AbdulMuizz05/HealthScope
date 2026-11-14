@@ -431,11 +431,10 @@ The rate limiter keeps state in memory. If you run several workers or servers, p
 
 | Name | Role |
 |---|---|
-| _Add name_ | _Database design_ |
-| _Add name_ | _Backend_ |
-| _Add name_ | _Frontend_ |
+| _Abdul Muizz_ | _Backend_ |
+| _Amna Aurangzeb_ | _Database design_ |
+| _Javeria Nazar_ | _Frontend_ |
 
-**Course:** Database Systems &nbsp;·&nbsp; **Instructor:** _add name_ &nbsp;·&nbsp; **Institution:** _add name_
 
 ---
 
