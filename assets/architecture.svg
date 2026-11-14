@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 220" width="900" height="220" font-family="Segoe UI,Arial,sans-serif">
+<rect width="900" height="220" rx="16" fill="#07120e"/>
+<path id="p1" d="M210 110 H330" stroke="#1f5f49" stroke-width="2" stroke-dasharray="5 5" fill="none"><animate attributeName="stroke-dashoffset" values="20;0" dur="1s" repeatCount="indefinite"/></path>
+<path id="p2" d="M570 110 H690" stroke="#1f5f49" stroke-width="2" stroke-dasharray="5 5" fill="none"><animate attributeName="stroke-dashoffset" values="20;0" dur="1s" repeatCount="indefinite"/></path>
+<g stroke="#34d399" fill="#0d2a20">
+<rect x="30" y="60" width="180" height="100" rx="14"/><rect x="330" y="60" width="240" height="100" rx="14"/><rect x="690" y="60" width="180" height="100" rx="14"/></g>
+<g fill="#e6f6ef" text-anchor="middle" font-size="18" font-weight="600">
+<text x="120" y="105">Frontend</text><text x="450" y="105">FastAPI</text><text x="780" y="105">MongoDB Atlas</text></g>
+<g fill="#8fb5a6" text-anchor="middle" font-size="13">
+<text x="120" y="130">search &#183; compare &#183; map</text><text x="450" y="130">45 endpoints &#183; validation &#183; rate limit</text><text x="780" y="130">medicine_real &#183; healthscope</text></g>
+<g fill="#34d399">
+<circle r="5"><animateMotion dur="1.6s" repeatCount="indefinite" path="M210 110 H330"/></circle>
+<circle r="5"><animateMotion dur="1.6s" begin=".5s" repeatCount="indefinite" path="M570 110 H690"/></circle>
+<circle r="5" fill="#6ee7b7"><animateMotion dur="1.6s" begin=".8s" repeatCount="indefinite" path="M690 130 H570" /></circle>
+<circle r="5" fill="#6ee7b7"><animateMotion dur="1.6s" begin="1.1s" repeatCount="indefinite" path="M330 130 H210"/></circle></g>
+<text x="450" y="30" fill="#6ee7b7" font-size="13" text-anchor="middle" letter-spacing="3">REQUEST &#8594; QUERY &#8594; JSON RESPONSE</text>
+<text x="450" y="200" fill="#8fb5a6" font-size="12" text-anchor="middle">JSON over HTTP &#183; PyMongo driver &#183; pipelines, indexes and $jsonSchema validators in the database</text>
+</svg>
