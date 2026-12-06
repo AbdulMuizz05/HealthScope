@@ -1,11 +1,11 @@
 # HealthScope API
 
 FastAPI backend for **HealthScope – Medicine Prices & Healthcare Services (Pakistan)**, built on the
-MongoDB Atlas databases `medicine_real` (10 collections) and `healthscope` (301 OpenStreetMap facilities).
+MongoDB Atlas databases `medicine_real` (27 collections) and `healthscope` (3 collections, 301 OpenStreetMap facilities).
 
 * Python 3.10+ · FastAPI · PyMongo · Pydantic v2
-* 45 endpoints, interactive docs at `/docs`
-* 53 automated tests
+* 87 operations (dedicated endpoints, a generic `/data/...` explorer and the lab-manual endpoints), docs at `/docs`
+* 97 automated tests
 
 ## 1. Run it
 
@@ -33,6 +33,7 @@ Generate an API key: `python -c "import secrets; print(secrets.token_urlsafe(32)
 python scripts/verify_db.py          # live counts, validators, indexes  -> report Figures 4 and 8
 python scripts/ensure_indexes.py     # dry run; add --apply to create the extra indexes
 python scripts/smoke_test.py         # hits every read endpoint of the running server
+SMOKE_API_KEY=<API_KEY> python scripts/smoke_test.py --lab   # + real explain, transaction, lock checks on Atlas
 ```
 
 `smoke_test.py` matters: the automated tests use an in-memory MongoDB (mongomock), which cannot execute `$text`
@@ -63,6 +64,63 @@ All list endpoints return `{items, total, page, page_size, pages, has_next}` and
 **Search modes** (`/medicines?mode=`): `text` uses the MongoDB text index (whole words, ranked); `prefix` and
 `contains` are case-insensitive substring searches; `auto` (default) tries `text` first and falls back to `contains`,
 so partial words like `parace` still work. The response says which mode ran in `search.mode_used`.
+
+
+## 2b. Data explorer - new collections need no code
+
+Any collection you add to `medicine_real` or `healthscope` in Atlas is served automatically, read-only:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /data/collections` | Every collection, document count and field names (use it to build menus) |
+| `GET /data/{primary\|osm}/{collection}?q=&filter=field:value&sort=&order=&fields=&page=` | List with search, filters, sorting, column selection, pagination |
+| `GET /data/{primary\|osm}/{collection}/schema` | Fields and types inferred from a sample |
+| `GET /data/{primary\|osm}/{collection}/{id}` | One document by `_id` |
+
+`primary` = `DB_NAME`, `osm` = `OSM_DB_NAME` (the real database names also work). Clients can never send raw Mongo
+operators; system collections are hidden; keys that look like secrets (`password`, `token`, `api_key` ...) are stripped.
+Hide more collections with `EXPLORER_HIDDEN_COLLECTIONS=a,b`, or turn the feature off with `EXPLORER_ENABLED=false`.
+The dedicated endpoints (`/medicines`, `/labs` ...) remain for joins and custom logic.
+
+## 2c. Entities added after the first version
+
+| Area | Endpoint | Source collection |
+|---|---|---|
+| Blood centres | `GET /blood-centres?q=&city=&province=&district=&sector=` · `/blood-centres/{blood_centre_id}` | `blood_centres` (98) |
+| Specialty centres | `GET /specialty-centres?centre_type=&city=` · `/{centre_id}` | `specialty_centres` |
+| Demo centres | `GET /dialysis-centres` · `/physiotherapy-centres` · `/rehabilitation-centres` · `/blood-centres-demo` (each with `/{facility_id}`) | same-named collections |
+| Overview | `GET /centres/summary` | counts and synthetic counts of all centre collections |
+| Packages | `GET /diagnostic-packages?q=&city=&min_price=&max_price=&sort=` · `/{package_id}` (package + its tests) | `diagnostic_packages` + `diagnostic_package_items` |
+| Offerings | `GET /offerings?service=&facility_id=&availability=&min_price=&max_price=` · `GET /facilities/{facility_id}/offerings` | `facility_service_offerings`, joined to the facility by `facility_id` |
+| Pipelines (Lab 6) | `GET /analytics/centres-by-city` · `/analytics/package-prices` | `facilities`, `diagnostic_packages` |
+
+`medicine_real.facilities` now holds 6,174 documents, so `facility_type` on `/facilities` is free text instead of a fixed list.
+The demo collections are labelled `is_synthetic`; responses carry the usual `notice`. `/health/db` now reports both databases.
+
+## 2d. Lab manual coverage (Labs 1-14)
+
+`GET /lab-manual/coverage` lists every lab and where it lives. Writes only ever touch the three practice collections and need `X-API-Key`.
+
+| Lab | Topic | Where |
+|---|---|---|
+| 1 | Environment | `/health`, `/health/db`, `scripts/verify_db.py` |
+| 2 | MongoDB commands | `/data/...` (filter, sort, projection, skip/limit) |
+| 3 | Aggregation | `/analytics/*`, `/lab-tests/providers`, `/price-changes/summary` |
+| 4 | Create DB / collections / documents | 30 collections, `/data/collections`, `project_entity_catalog` |
+| 5 | CRUD | `/claims`, `/lab-manual/practice/items` |
+| 6 | Designing pipelines | `/analytics/centres-by-city`, `/analytics/package-prices` |
+| 7 | Indexing | `GET /lab-manual/indexes/{primary\|osm}/{collection}`, `scripts/ensure_indexes.py` |
+| 8 | Query optimisation | `GET /lab-manual/explain?preset=...&force_scan=true` (index plan vs collection scan) |
+| 9 | Mid-term | core entities, ERD/EERD, validators, indexes |
+| 10 | Transactions | `POST /lab-manual/transactions/transfer` (`simulate_failure=true` shows the rollback) |
+| 11 | Concurrency | `PATCH /lab-manual/practice/items/{name}` with `expected_version` (409 on conflict); `/lab-manual/locks/{resource}/acquire` (30 s TTL) |
+| 12 | Scaling / sharding | `GET /lab-manual/cluster` (topology + shard-key recommendations; nothing is sharded by the API) |
+| 13 | Views, materialized views, security | `/lab-manual/views`, `/lab-manual/views/facilities?source=view\|materialized`, `/lab-manual/security`, `scripts/refresh_materialized_view.py` |
+| 14 | NoSQL injection | typed parameters everywhere, escaped regex, no operators from clients; `tests/test_nosql_injection.py` |
+
+The explorer hides the three practice collections by default (`EXPLORER_HIDDEN_COLLECTIONS`); the lab-manual endpoints use them on purpose.
+mongomock cannot run sessions, `explain`, `hello` or `listCollections`, so tests replace those few calls with fakes. A real commit,
+rollback, explain plan and topology are verified with `SMOKE_API_KEY=... python scripts/smoke_test.py --lab` against Atlas.
 
 ## 3. Security and robustness
 
@@ -129,8 +187,9 @@ app/
   schemas.py         response envelope, claim payload models
   queries.py         joins and history shared by routers
   utils.py           serialization, pagination, safe regex helpers
-  routers/           one module per area
-scripts/             verify_db.py, ensure_indexes.py, smoke_test.py
+  lab_ops.py         Atlas-only operations (transactions, explain, topology)
+  routers/           one module per area (incl. centres, diagnostics, lab_manual, explorer)
+scripts/             verify_db.py, ensure_indexes.py, smoke_test.py, refresh_materialized_view.py
 tests/               pytest suite
 ```
 

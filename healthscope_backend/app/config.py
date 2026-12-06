@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     write_rate_limit_per_minute: int = 20   # per IP, write requests (0 disables)
     max_body_bytes: int = 65_536            # reject larger request bodies with 413
 
+    # --- Data explorer (auto-serves every collection, read-only) ------------
+    explorer_enabled: bool = True
+    explorer_hidden_collections: str = "lab_crud_practice,lab_transaction_practice,lab_transaction_practice_locks"  # comma separated
+
     # --- Business rules ----------------------------------------------------
     # Non-synthetic claims must reference an existing facility and service by name
     # (the schema stores names, not ids - PDF section 14.3).

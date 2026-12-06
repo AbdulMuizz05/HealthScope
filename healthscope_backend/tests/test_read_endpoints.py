@@ -4,7 +4,8 @@
 def test_root_and_health(client):
     assert client.get("/").json()["name"] == "HealthScope API"
     assert client.get("/health").json()["status"] == "ok"
-    assert client.get("/health/db").status_code == 200
+    db_health = client.get("/health/db")
+    assert db_health.status_code == 200 and db_health.json()["databases"]["osm"]["name"] == "healthscope"
 
 
 # ---------------------------------------------------------------- medicines
@@ -198,7 +199,9 @@ def test_curated_facilities(client):
     assert detail["lab_test_prices"][0]["price_id"] == "lab_1"
     assert client.get("/facilities/fac_1/services").json()["count"] == 1
     assert client.get("/facilities/nope").status_code == 404
-    assert client.get("/facilities", params={"facility_type": "spa"}).status_code == 422
+    # facility_type is free text now (6,174 facilities, more types than the original five): no match is an empty page
+    unknown = client.get("/facilities", params={"facility_type": "spa"})
+    assert unknown.status_code == 200 and unknown.json()["total"] == 0
 
 
 def test_osm_facilities(client):

@@ -5,17 +5,21 @@ Run it against your real Atlas data after starting the API:
     uvicorn app.main:app --port 8000
     python scripts/smoke_test.py                       # http://127.0.0.1:8000
     python scripts/smoke_test.py http://127.0.0.1:8000
+    SMOKE_API_KEY=<your API_KEY> python scripts/smoke_test.py --lab    # also real explain / transaction / lock checks
 
 It discovers a real registration number / company / facility from the data itself, so no edits are needed.
 Exit code is non-zero when any check fails.
 """
 
+import os
 import sys
 import time
 
 import httpx
 
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+LAB = "--lab" in sys.argv          # also run the Atlas-only lab checks (needs SMOKE_API_KEY for the write steps)
+BASE = ARGS[0].rstrip("/") if ARGS else "http://127.0.0.1:8000"
 failures = 0
 
 
@@ -40,6 +44,60 @@ def check(client: httpx.Client, path: str, params: dict | None = None, expect: i
         failures += 1
         print(f"FAIL ---  {path}: {exc}")
         return None
+
+
+def lab_checks(c: httpx.Client) -> None:
+    """Things mongomock cannot prove: real explain plans, a real commit and a real rollback."""
+    global failures
+    print("\n--- lab checks (real Atlas) ---")
+    for preset in ("product_by_registration", "packs_price_range", "alternatives_by_composition"):
+        a = check(c, "/lab-manual/explain", {"preset": preset})
+        b = check(c, "/lab-manual/explain", {"preset": preset, "force_scan": "true"})
+        if a and b:
+            print(f"     {preset}: index plan examines {a['summary']['docs_examined']} docs, "
+                  f"forced scan examines {b['summary']['docs_examined']}")
+    check(c, "/lab-manual/explain", {"preset": "products_text_search", "value": "paracetamol"})
+
+    key = os.environ.get("SMOKE_API_KEY")
+    if not key:
+        print("SKIP write checks: set SMOKE_API_KEY to your API_KEY to test transactions, locks and optimistic locking")
+        return
+    h = {"X-API-Key": key}
+    tag = str(int(time.time()))
+    a_name, b_name = f"smoke_a_{tag}", f"smoke_b_{tag}"
+    for name, bal in ((a_name, 1000), (b_name, 50)):
+        r = c.post("/lab-manual/transactions/accounts", json={"account_name": name, "balance": bal}, headers=h)
+        print(("OK  " if r.status_code == 201 else "FAIL"), r.status_code, "create account", name)
+        failures += r.status_code != 201
+    ok = c.post("/lab-manual/transactions/transfer", json={"source": a_name, "target": b_name, "amount": 100}, headers=h).json()
+    good = ok.get("committed") is True and ok["after"][a_name]["balance"] == 900 and ok["after"][b_name]["balance"] == 150
+    print(("OK  " if good else "FAIL"), "transaction commit", ok.get("after"))
+    failures += not good
+    rb = c.post("/lab-manual/transactions/transfer",
+                json={"source": a_name, "target": b_name, "amount": 100, "simulate_failure": True}, headers=h).json()
+    good = rb.get("rolled_back") is True and rb.get("balances_unchanged") is True
+    print(("OK  " if good else "FAIL"), "transaction rollback", rb.get("after"))
+    failures += not good
+
+    item = f"smoke_item_{tag}"
+    c.post("/lab-manual/practice/items", json={"item_name": item, "quantity": 10}, headers=h)
+    first = c.patch(f"/lab-manual/practice/items/{item}", json={"quantity": 9, "expected_version": 1}, headers=h)
+    second = c.patch(f"/lab-manual/practice/items/{item}", json={"quantity": 8, "expected_version": 1}, headers=h)
+    good = first.status_code == 200 and second.status_code == 409
+    print(("OK  " if good else "FAIL"), f"optimistic locking: first={first.status_code} second={second.status_code} (expect 200 then 409)")
+    failures += not good
+    c.delete(f"/lab-manual/practice/items/{item}", headers=h)
+
+    res = f"smoke_lock_{tag}"
+    l1 = c.post(f"/lab-manual/locks/{res}/acquire", json={"owner": "a"}, headers=h)
+    l2 = c.post(f"/lab-manual/locks/{res}/acquire", json={"owner": "b"}, headers=h)
+    good = l1.status_code == 201 and l2.status_code == 409
+    print(("OK  " if good else "FAIL"), f"lock: first={l1.status_code} second={l2.status_code} (expect 201 then 409)")
+    failures += not good
+    c.delete(f"/lab-manual/locks/{res}", params={"owner": "a"}, headers=h)
+    r = c.get("/lab-manual/security", headers=h)
+    print(("OK  " if r.status_code == 200 else "FAIL"), r.status_code, "security report", r.json().get("database_user_roles") if r.status_code == 200 else "")
+    failures += r.status_code != 200
 
 
 def main() -> int:
@@ -103,6 +161,35 @@ def main() -> int:
         check(c, "/analytics/price-extremes")
         check(c, "/analytics/lab-prices")
         check(c, "/analytics/data-quality")
+        check(c, "/analytics/centres-by-city")
+        check(c, "/analytics/package-prices")
+
+        # entities added after the first database version
+        check(c, "/centres/summary")
+        for path in ("/blood-centres", "/specialty-centres", "/dialysis-centres", "/physiotherapy-centres",
+                     "/rehabilitation-centres", "/blood-centres-demo"):
+            check(c, path, {"page_size": 3})
+        pk = check(c, "/diagnostic-packages")
+        if pk and pk["items"]:
+            check(c, f"/diagnostic-packages/{pk['items'][0]['package_id']}")
+        off = check(c, "/offerings", {"page_size": 3})
+        if off and off["items"]:
+            check(c, f"/facilities/{off['items'][0]['facility_id']}/offerings")
+
+        # data explorer and lab-manual read endpoints
+        check(c, "/data/collections")
+        check(c, "/data/primary/products", {"q": "paracetamol", "page_size": 3})
+        check(c, "/lab-manual/coverage")
+        check(c, "/lab-manual/indexes/primary/packs")
+        check(c, "/lab-manual/views")
+        check(c, "/lab-manual/views/facilities", {"page_size": 3})
+        check(c, "/lab-manual/cluster")
+        check(c, "/lab-manual/practice/items")
+        check(c, "/lab-manual/transactions/accounts")
+        check(c, "/lab-manual/locks")
+
+        if LAB:
+            lab_checks(c)
 
     print(f"\n{'ALL CHECKS PASSED' if not failures else str(failures) + ' CHECK(S) FAILED'}")
     return 1 if failures else 0

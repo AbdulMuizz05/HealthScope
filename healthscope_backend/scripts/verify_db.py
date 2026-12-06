@@ -17,6 +17,11 @@ from app.config import get_settings  # noqa: E402
 
 COLLECTIONS = ["companies", "products", "packs", "price_observations", "price_changes", "crawl_runs",
                "facilities", "services", "facility_service_claims", "lab_test_prices"]
+# Collections added later (Dec 2026 inventory). Views and TTL indexes are reported too.
+EXTRA = ["blood_centres", "blood_centres_demo", "dialysis_centres", "physiotherapy_centres", "rehabilitation_centres",
+         "specialty_centres", "diagnostic_packages", "diagnostic_package_items", "facility_service_offerings",
+         "facilities_lab_view", "facilities_materialized_lab", "healthscope_legacy_facilities", "healthscope_legacy_services",
+         "project_entity_catalog", "lab_crud_practice", "lab_transaction_practice", "lab_transaction_practice_locks"]
 
 
 def main() -> int:
@@ -28,7 +33,7 @@ def main() -> int:
     client.admin.command("ping")
     print("Connected.\n")
 
-    for dbname, names in ((s.db_name, COLLECTIONS), (s.osm_db_name, ["facilities", "services"])):
+    for dbname, names in ((s.db_name, COLLECTIONS + EXTRA), (s.osm_db_name, ["facilities", "services", "companies"])):
         db = client[dbname]
         existing = set(db.list_collection_names())
         print(f"=== database: {dbname} ===")
@@ -38,8 +43,9 @@ def main() -> int:
                 print(f"{name:26}{'MISSING':>10}")
                 continue
             coll = db[name]
-            options = db.command("listCollections", filter={"name": name})["cursor"]["firstBatch"][0].get("options", {})
-            has_validator = "yes" if options.get("validator") else "no"
+            info = db.command("listCollections", filter={"name": name})["cursor"]["firstBatch"][0]
+            options = info.get("options", {})
+            has_validator = "view" if info.get("type") == "view" else ("yes" if options.get("validator") else "no")
             synthetic = coll.count_documents({"is_synthetic": True})
             idx = ", ".join(sorted(coll.index_information()))
             print(f"{name:26}{coll.count_documents({}):>10}{synthetic:>10}  {has_validator:9}  {idx}")

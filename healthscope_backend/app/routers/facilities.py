@@ -1,5 +1,4 @@
 import math
-from typing import Literal
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
@@ -12,15 +11,14 @@ from ..utils import NO_ID, Pagination, clean_text, make_page, rx_contains, rx_ex
 
 router = APIRouter(tags=["Facilities"])
 
-FacilityType = Literal["hospital", "lab", "clinic", "pharmacy", "unknown"]
 EARTH_RADIUS_KM = 6378.1
 
 
 # ------------------------------------------------------------------ curated facilities (medicine_real)
-@router.get("/facilities", response_model=PageOut, summary="Curated healthcare facilities (12 in medicine_real)")
+@router.get("/facilities", response_model=PageOut, summary="Facilities in medicine_real (6,174 documents; filter by city / type)")
 def list_facilities(
     q: str | None = Query(None, max_length=100, description="Name contains"),
-    facility_type: FacilityType | None = None,
+    facility_type: str | None = Query(None, max_length=50, description="e.g. hospital, lab, clinic, pharmacy, unknown"),
     city: str | None = Query(None, max_length=100),
     synthetic: SyntheticMode = "include",
     p: Pagination = Depends(),
@@ -30,7 +28,7 @@ def list_facilities(
     if q := clean_text(q):
         flt["name"] = rx_contains(q)
     if facility_type:
-        flt["facility_type"] = facility_type
+        flt["facility_type"] = rx_exact(facility_type)
     if city := clean_text(city):
         flt["city"] = rx_exact(city)
     total = db.facilities.count_documents(flt)

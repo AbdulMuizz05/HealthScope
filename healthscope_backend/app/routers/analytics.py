@@ -5,7 +5,7 @@ from pymongo.database import Database
 
 from ..database import get_db
 from ..queries import fetch_companies, product_names
-from ..utils import NO_ID, PACK_PROJECTION, round2, serialize
+from ..utils import NO_ID, PACK_PROJECTION, round2, rx_exact, serialize
 
 router = APIRouter(tags=["Stats & analytics"])
 
@@ -13,12 +13,18 @@ COLLECTIONS = [
     "companies", "products", "packs", "price_observations", "price_changes", "crawl_runs",
     "facilities", "services", "facility_service_claims", "lab_test_prices",
 ]
+# Added after the first version of the database (Dec 2026 inventory)
+EXTRA_COLLECTIONS = [
+    "blood_centres", "blood_centres_demo", "dialysis_centres", "physiotherapy_centres", "rehabilitation_centres",
+    "specialty_centres", "diagnostic_packages", "diagnostic_package_items", "facility_service_offerings",
+]
 PRICE_BANDS = [(0, 50), (50, 100), (100, 250), (250, 500), (500, 1000), (1000, 5000), (5000, None)]
 
 
 @router.get("/stats", summary="Live document counts (verify against the report) and headline figures")
 def stats(db: Database = Depends(get_db)):
     counts = {name: db[name].count_documents({}) for name in COLLECTIONS}
+    extra_counts = {name: db[name].count_documents({}) for name in EXTRA_COLLECTIONS}
     synthetic = {
         name: db[name].count_documents({"is_synthetic": True})
         for name in ("price_changes", "facility_service_claims", "lab_test_prices", "facilities", "packs")
@@ -29,10 +35,11 @@ def stats(db: Database = Depends(get_db)):
     return {
         "database": db.name,
         "counts": counts,
+        "extra_counts": extra_counts,
         "synthetic_counts": synthetic,
         "latest_crawl": serialize(latest) if latest else None,
-        "note": "Counts are live (count_documents). The PDF dump showed 0 price_changes and 0 claims - "
-                "later work inserted synthetic test records, so always quote these live numbers in the report.",
+        "note": "Counts are live (count_documents) and replace the numbers of the original dump: facilities and the "
+                "centre, package and offering collections grew later. Quote these in the report.",
     }
 
 
@@ -127,3 +134,35 @@ def data_quality(db: Database = Depends(get_db)):
         "crawl_snapshots": snapshots,
         "known_gaps": gaps,
     }
+
+
+@router.get("/analytics/centres-by-city", summary="Facilities per city and type (Lab 6 pipeline: $group, $sort, $limit)")
+def centres_by_city(
+    city: str | None = Query(None, max_length=100, description="Only this city"),
+    limit: int = Query(25, ge=1, le=100),
+    db: Database = Depends(get_db),
+):
+    pipeline: list[dict] = []
+    if city:
+        pipeline.append({"$match": {"city": rx_exact(city.strip())}})
+    pipeline += [
+        {"$group": {"_id": {"city": "$city", "type": "$facility_type"}, "count": {"$sum": 1}}},
+        {"$sort": {"count": -1, "_id.city": 1}},
+        {"$limit": limit},
+    ]
+    rows = [{"city": r["_id"].get("city"), "facility_type": r["_id"].get("type"), "count": r["count"]} for r in db.facilities.aggregate(pipeline)]
+    return {"count": len(rows), "items": rows}
+
+
+@router.get("/analytics/package-prices", summary="Diagnostic package price statistics per city (Lab 6 pipeline)")
+def package_prices(db: Database = Depends(get_db)):
+    rows = db.diagnostic_packages.aggregate([
+        {"$match": {"price_pkr": {"$type": "number"}}},
+        {"$group": {"_id": "$city", "packages": {"$sum": 1}, "min_pkr": {"$min": "$price_pkr"},
+                    "avg_pkr": {"$avg": "$price_pkr"}, "max_pkr": {"$max": "$price_pkr"}}},
+        {"$sort": {"avg_pkr": -1}},
+    ])
+    items = [{"city": r["_id"], "packages": r["packages"], "min_pkr": r["min_pkr"],
+              "avg_pkr": round2(r["avg_pkr"]), "max_pkr": r["max_pkr"]} for r in rows]
+    return {"count": len(items), "items": items,
+            "note": "Diagnostic packages are demonstration records; treat these statistics as illustrative."}

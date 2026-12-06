@@ -16,7 +16,7 @@ from .config import Settings, get_settings
 from .database import close_client, get_client, init_client
 from .errors import register_error_handlers
 from .middleware import RateLimitMiddleware, RequestContextMiddleware
-from .routers import analytics, claims, companies, crawl_runs, facilities, health, labs, medicines, packs, price_changes, services
+from .routers import analytics, claims, companies, centres, crawl_runs, diagnostics, explorer, facilities, health, lab_manual, labs, medicines, packs, price_changes, services
 
 log = logging.getLogger("healthscope")
 
@@ -41,6 +41,10 @@ TAGS = [
     {"name": "Services", "description": "Service / test catalog"},
     {"name": "Facility-service claims", "description": "M:N junction collection with CRUD"},
     {"name": "Stats & analytics", "description": "Aggregation pipelines and data-quality report"},
+    {"name": "Data explorer", "description": "Auto-serves ANY collection in the databases (read-only) - new entities need no code"},
+    {"name": "Healthcare centres", "description": "Blood, dialysis, physiotherapy, rehabilitation and specialty centres"},
+    {"name": "Packages & offerings", "description": "Diagnostic packages with their tests; services offered by facilities"},
+    {"name": "Lab manual (Labs 1-14)", "description": "Transactions, concurrency, indexes, explain, views, sharding report, security posture"},
     {"name": "Health", "description": "Liveness / readiness"},
 ]
 
@@ -98,7 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
 
     for module in (health, medicines, packs, companies, price_changes, crawl_runs, labs,
-                   facilities, services, claims, analytics):
+                   facilities, services, claims, analytics, explorer, centres, diagnostics, lab_manual):
         app.include_router(module.router)
     return app
 
